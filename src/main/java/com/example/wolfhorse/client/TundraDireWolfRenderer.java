@@ -4,7 +4,6 @@ import com.example.wolfhorse.WolfHorseMod;
 import com.example.wolfhorse.entity.WolfHorseEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.model.geom.EntityModelSet;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -15,94 +14,116 @@ import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.MobRenderer;
-import net.minecraft.client.renderer.entity.RenderLayerParent;
-import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
+import software.bernie.geckolib.cache.object.GeoBone;
+import software.bernie.geckolib.core.object.Color;
+import software.bernie.geckolib.renderer.GeoEntityRenderer;
+import software.bernie.geckolib.renderer.GeoRenderer;
+import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-/** Draws the Tundra DireWolf with the custom Blockbench model. */
-public class TundraDireWolfRenderer extends MobRenderer<WolfHorseEntity, TundraDireWolfModel> {
-    private static final ResourceLocation TEXTURE =
-            new ResourceLocation(WolfHorseMod.MODID, "textures/entity/tundra_direwolf.png");
+/** Draws the Tundra DireWolf with the custom Blockbench model and its animations (GeckoLib). */
+public class TundraDireWolfRenderer extends GeoEntityRenderer<WolfHorseEntity> {
 
     public TundraDireWolfRenderer(EntityRendererProvider.Context context) {
-        super(context, new TundraDireWolfModel(context.bakeLayer(TundraDireWolfModel.LAYER)), 1.0F);
-        this.addLayer(new Saddle(this, context.getModelSet()));
-        this.addLayer(new Eyes(this));
+        super(context, new TundraDireWolfGeoModel());
+        this.shadowRadius = 1.0F;
+        this.addRenderLayer(new Saddle(this, context.bakeLayer(Saddle.LAYER)));
+        this.addRenderLayer(new Eyes(this));
     }
 
+    /** Coat colours: the texture is tinted for the darker coats. */
     @Override
-    protected void scale(WolfHorseEntity entity, PoseStack pose, float partialTick) {
-        if (entity.isBaby()) {
-            pose.scale(0.5F, 0.5F, 0.5F); // Pups
+    public Color getRenderColor(WolfHorseEntity wolf, float partialTick, int packedLight) {
+        float[] tint = DireWolfModel.tintFor(wolf.getBreed(), wolf.getVariant());
+        return Color.ofRGBA(tint[0], tint[1], tint[2], 1.0F);
+    }
+
+    /** Pups are half size. */
+    @Override
+    public void scaleModelForRender(float widthScale, float heightScale, PoseStack poseStack, WolfHorseEntity wolf,
+                                    BakedGeoModel model, boolean isReRender, float partialTick, int packedLight, int packedOverlay) {
+        if (wolf.isBaby()) {
+            widthScale *= 0.5F;
+            heightScale *= 0.5F;
         }
+        super.scaleModelForRender(widthScale, heightScale, poseStack, wolf, model, isReRender, partialTick, packedLight, packedOverlay);
     }
 
-    @Override
-    public ResourceLocation getTextureLocation(WolfHorseEntity entity) {
-        return TEXTURE;
-    }
-
-    /** Glowing red eyes for Blood Hunt wolves (the eye strips of the texture). */
-    static class Eyes extends RenderLayer<WolfHorseEntity, TundraDireWolfModel> {
+    /** Glowing red eyes for Blood Hunt wolves. */
+    static class Eyes extends GeoRenderLayer<WolfHorseEntity> {
         private static final RenderType EYES = RenderType.eyes(
                 new ResourceLocation(WolfHorseMod.MODID, "textures/entity/tundra_direwolf_blood_eyes.png"));
 
-        Eyes(RenderLayerParent<WolfHorseEntity, TundraDireWolfModel> parent) {
-            super(parent);
+        Eyes(GeoRenderer<WolfHorseEntity> renderer) {
+            super(renderer);
         }
 
         @Override
-        public void render(PoseStack pose, MultiBufferSource buffers, int light, WolfHorseEntity wolf,
-                           float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks,
-                           float netHeadYaw, float headPitch) {
+        public void render(PoseStack poseStack, WolfHorseEntity wolf, BakedGeoModel model, RenderType renderType,
+                           MultiBufferSource buffers, VertexConsumer buffer, float partialTick, int light, int overlay) {
             if (!wolf.hasBloodEyes() || wolf.isInvisible()) {
                 return;
             }
-            TundraDireWolfModel model = this.getParentModel();
-            model.useTint = false;
-            model.renderToBuffer(pose, buffers.getBuffer(EYES), 0xF000F0, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
-            model.useTint = true;
+            this.getRenderer().reRender(model, poseStack, buffers, wolf, EYES, buffers.getBuffer(EYES), partialTick,
+                    0xF000F0, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
-    /** A leather saddle on the back, behind the shoulders. */
-    static class Saddle extends RenderLayer<WolfHorseEntity, TundraDireWolfModel> {
+    /** The saddle, strapped to the back so it moves with the animations. */
+    static class Saddle extends GeoRenderLayer<WolfHorseEntity> {
         static final ModelLayerLocation LAYER =
                 new ModelLayerLocation(new ResourceLocation(WolfHorseMod.MODID, "tundra_direwolf"), "saddle");
         private static final ResourceLocation TEXTURE =
                 new ResourceLocation(WolfHorseMod.MODID, "textures/entity/tundra_direwolf_saddle.png");
-        private final ModelPart saddle;
 
-        Saddle(RenderLayerParent<WolfHorseEntity, TundraDireWolfModel> parent, EntityModelSet models) {
-            super(parent);
-            this.saddle = models.bakeLayer(LAYER).getChild("saddle");
+        private final ModelPart saddle;
+        private final Matrix4f backPose = new Matrix4f();
+        private final Matrix3f backNormal = new Matrix3f();
+        private boolean haveBack;
+
+        Saddle(GeoRenderer<WolfHorseEntity> renderer, ModelPart root) {
+            super(renderer);
+            this.saddle = root.getChild("saddle");
         }
 
-        /** In the body's space: the top of the back is at y = -7. */
         static LayerDefinition createLayer() {
             MeshDefinition mesh = new MeshDefinition();
             mesh.getRoot().addOrReplaceChild("saddle", CubeListBuilder.create().texOffs(0, 0)
-                            .addBox(-6.5F, -8.5F, -10.0F, 13.0F, 3.0F, 10.0F, new CubeDeformation(0.2F)),
-                    PartPose.ZERO);
+                    .addBox(-5.5F, 0.5F, 1.0F, 11.0F, 5.0F, 10.0F, new CubeDeformation(0.25F)), PartPose.ZERO);
             return LayerDefinition.create(mesh, 64, 32);
         }
 
+        /** Remember where the "back" bone is this frame. */
         @Override
-        public void render(PoseStack pose, MultiBufferSource buffers, int light, WolfHorseEntity wolf,
-                           float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks,
-                           float netHeadYaw, float headPitch) {
-            if (!wolf.isSaddled() || wolf.isBaby()) {
+        public void renderForBone(PoseStack poseStack, WolfHorseEntity wolf, GeoBone bone, RenderType renderType,
+                                  MultiBufferSource buffers, VertexConsumer buffer, float partialTick, int light, int overlay) {
+            if ("back".equals(bone.getName())) {
+                this.backPose.set(poseStack.last().pose());
+                this.backNormal.set(poseStack.last().normal());
+                this.haveBack = true;
+            }
+        }
+
+        @Override
+        public void render(PoseStack poseStack, WolfHorseEntity wolf, BakedGeoModel model, RenderType renderType,
+                           MultiBufferSource buffers, VertexConsumer buffer, float partialTick, int light, int overlay) {
+            boolean have = this.haveBack;
+            this.haveBack = false;
+            if (!have || !wolf.isSaddled() || wolf.isBaby() || wolf.isInvisible()) {
                 return;
             }
-            pose.pushPose();
-            TundraDireWolfModel model = this.getParentModel();
-            model.root().translateAndRotate(pose);
-            model.body.translateAndRotate(pose);
-            VertexConsumer vc = buffers.getBuffer(RenderType.entityCutoutNoCull(TEXTURE));
-            this.saddle.render(pose, vc, light, OverlayTexture.NO_OVERLAY);
-            pose.popPose();
+            poseStack.pushPose();
+            poseStack.last().pose().set(this.backPose);
+            poseStack.last().normal().set(this.backNormal);
+            // from GeckoLib's model space to the vanilla model space the saddle box is written in
+            poseStack.translate(0.0F, 1.5F, 0.0F);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.saddle.render(poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(TEXTURE)), light, overlay);
+            poseStack.popPose();
         }
     }
 }

@@ -71,6 +71,14 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import software.bernie.geckolib.animatable.GeoEntity;
+import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
+import software.bernie.geckolib.core.animation.AnimatableManager;
+import software.bernie.geckolib.core.animation.AnimationController;
+import software.bernie.geckolib.core.animation.AnimationState;
+import software.bernie.geckolib.core.animation.RawAnimation;
+import software.bernie.geckolib.core.object.PlayState;
+import software.bernie.geckolib.util.GeckoLibUtil;
 
 /**
  * A rideable horse with a wolf's brain:
@@ -81,7 +89,7 @@ import net.minecraft.world.level.block.state.BlockState;
  *  - eats meat to heal and breed
  *  - can still be saddled, armored and ridden like a normal horse
  */
-public class WolfHorseEntity extends Horse {
+public class WolfHorseEntity extends Horse implements GeoEntity {
     private static final int GUARD_RADIUS = 12;
     @Nullable
     private BlockPos guardPos;
@@ -653,6 +661,9 @@ public class WolfHorseEntity extends Horse {
     @Override
     public void tick() {
         super.tick();
+        if (this.level().isClientSide) {
+            this.tickAnimationHelpers();
+        }
         // a hunter whose hunt is over (or was lost when the server stopped) slinks away
         if (this.bloodHuntId != null && !this.level().isClientSide && this.tickCount % 100 == 0
                 && !BloodHuntManager.isActive(this.bloodHuntId)) {
@@ -761,5 +772,101 @@ public class WolfHorseEntity extends Horse {
                 || below.is(Blocks.SNOW_BLOCK) || below.is(Blocks.SNOW) || below.is(Blocks.POWDER_SNOW)
                 || below.is(Blocks.PODZOL) || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.DIRT);
         return ground && Animal.isBrightEnoughToSpawn(level, pos);
+    }
+
+    // ---------- Animations (GeckoLib; the Tundra DireWolf's Blockbench animations) ----------
+
+    private static final RawAnimation IDLE = RawAnimation.begin().thenLoop("idle");
+    private static final RawAnimation WALK = RawAnimation.begin().thenLoop("walk");
+    private static final RawAnimation RUN = RawAnimation.begin().thenLoop("run");
+    private static final RawAnimation SNEAK = RawAnimation.begin().thenLoop("sneak");
+    private static final RawAnimation SWIM = RawAnimation.begin().thenLoop("swim");
+    private static final RawAnimation JUMP = RawAnimation.begin().thenPlayAndHold("jump_1");
+    private static final RawAnimation LAND = RawAnimation.begin().thenPlayAndHold("jump_2");
+    private static final RawAnimation LUNGE = RawAnimation.begin().thenPlay("lunge");
+    private static final RawAnimation SHAKE = RawAnimation.begin().thenPlay("shake");
+    private static final RawAnimation BITE = RawAnimation.begin().thenPlay("bite");
+
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
+    // client-side timers that decide which animation plays
+    private int airTicks, landTicks, shakeTicks, biteTicks;
+    private boolean wasInWater, wasSwinging;
+
+    private void tickAnimationHelpers() {
+        boolean inWater = this.isInWater();
+        if (this.onGround() || inWater) {
+            if (this.airTicks >= 6 && !inWater) {
+                this.landTicks = 14; // the landing (jump_2) lasts 0.7 seconds
+            }
+            this.airTicks = 0;
+        } else {
+            this.airTicks++;
+        }
+        if (this.landTicks > 0) {
+            this.landTicks--;
+        }
+        if (this.wasInWater && !inWater) {
+            this.shakeTicks = 40; // shakes itself dry after a swim
+        }
+        this.wasInWater = inWater;
+        if (this.shakeTicks > 0) {
+            this.shakeTicks--;
+        }
+        if (this.swinging && !this.wasSwinging) {
+            this.biteTicks = 20; // it attacked
+        }
+        this.wasSwinging = this.swinging;
+        if (this.biteTicks > 0) {
+            this.biteTicks--;
+        }
+    }
+
+    @Override
+    public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
+        controllers.add(new AnimationController<>(this, "move", 4, this::moveAnimation));
+        controllers.add(new AnimationController<>(this, "attack", 2, this::attackAnimation));
+    }
+
+    private PlayState moveAnimation(AnimationState<WolfHorseEntity> state) {
+        float speed = 1.0F;
+        RawAnimation anim;
+        if (this.isOrderedToSit() && !this.isVehicle()) {
+            anim = IDLE; // the sitting pose itself is added by the model
+        } else if (this.isInWater()) {
+            anim = SWIM;
+        } else if (this.airTicks > 3) {
+            anim = this.isAggressive() ? LUNGE : JUMP; // pounces when attacking
+        } else if (this.landTicks > 0) {
+            anim = LAND;
+        } else if (state.isMoving()) {
+            if (this.isBloodHunter() && !this.isAggressive() && !this.isVehicle()) {
+                anim = SNEAK; // a Blood Hunt pack stalks in, then charges
+                speed = 1.5F;
+            } else if (state.getLimbSwingAmount() > 0.55F) {
+                anim = RUN;
+            } else {
+                anim = WALK;
+                speed = Mth.clamp(state.getLimbSwingAmount() * 2.5F, 0.8F, 1.6F);
+            }
+        } else if (this.shakeTicks > 0) {
+            anim = SHAKE;
+        } else {
+            anim = IDLE;
+        }
+        state.setControllerSpeed(speed);
+        return state.setAndContinue(anim);
+    }
+
+    private PlayState attackAnimation(AnimationState<WolfHorseEntity> state) {
+        if (this.biteTicks > 0) {
+            return state.setAndContinue(BITE);
+        }
+        state.getController().forceAnimationReset();
+        return PlayState.STOP;
+    }
+
+    @Override
+    public AnimatableInstanceCache getAnimatableInstanceCache() {
+        return this.geoCache;
     }
 }

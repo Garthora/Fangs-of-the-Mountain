@@ -27,7 +27,6 @@ public class ClientSetup {
     public static void registerLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
         event.registerLayerDefinition(DireWolfSaddleLayer.LAYER, DireWolfSaddleLayer::createLayer);
         event.registerLayerDefinition(ScarfLayer.LAYER, ScarfLayer::createLayer);
-        event.registerLayerDefinition(TundraDireWolfModel.LAYER, TundraDireWolfModel::createBodyLayer);
         event.registerLayerDefinition(TundraDireWolfRenderer.Saddle.LAYER, TundraDireWolfRenderer.Saddle::createLayer);
     }
 
